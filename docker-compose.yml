@@ -1,0 +1,19 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: deps
+    ports:
+      - "3000:3000"
+    volumes:
+      # Mount source code for live reload in development
+      - .:/app
+      # Prevent node_modules from being overwritten by the host mount
+      - /app/node_modules
+      # Preserve .next build cache
+      - /app/.next
+    environment:
+      - NODE_ENV=development
+      - CHOKIDAR_USEPOLLING=true
+    command: sh -c "bun install && bun run dev"
