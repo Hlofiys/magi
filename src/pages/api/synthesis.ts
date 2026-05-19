@@ -1,0 +1,170 @@
+/**
+ * Synthesis API Route (Task 5.5).
+ *
+ * Accepts POST requests containing the original question, all MAGI responses,
+ * and consensus information. Builds a synthesis prompt using
+ * `buildSynthesisPrompt`, sends it to a configured LLM, and returns the
+ * synthesised final answer.
+ */
+
+import type { NextApiRequest, NextApiResponse } from 'next';
+import type { MagiResponse } from '@/types';
+import { buildSynthesisPrompt } from '@/lib/synthesisPrompt';
+import { calculateConsensus } from '@/lib/consensus';
+
+// ─── Types ─────────────────────────────────────────────────────────────────
+
+interface ProviderConfig {
+  baseUrl: string;
+  apiKey?: string;
+}
+
+interface SynthesisRequestBody {
+  /** Provider connection details for the synthesis model. */
+  providerConfig: ProviderConfig;
+  /** Model identifier to use for synthesis. */
+  modelId: string;
+  /** All individual MAGI responses. */
+  magiResponses: MagiResponse[];
+  /** The original question. */
+  question: string;
+  /** Sampling temperature. Optional, defaults to 0.3. */
+  temperature?: number;
+  /** Maximum tokens to generate. Optional, defaults to 512. */
+  max_tokens?: number;
+}
+
+interface SynthesisSuccessResponse {
+  finalAnswer: string;
+}
+
+interface SynthesisErrorResponse {
+  error: string;
+  detail?: string;
+}
+
+// ─── Config ─────────────────────────────────────────────────────────────────
+
+const REQUEST_TIMEOUT_MS = 30_000;
+
+// ─── Handler ───────────────────────────────────────────────────────────────
+
+export default async function handler(
+  req: NextApiRequest,
+  res: NextApiResponse<SynthesisSuccessResponse | SynthesisErrorResponse>,
+) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const body = req.body as SynthesisRequestBody;
+
+  // ── Validate ──────────────────────────────────────────────────────────
+  if (!body.providerConfig || !body.modelId) {
+    return res.status(400).json({
+      error: 'Missing required fields: providerConfig, modelId',
+    });
+  }
+
+  if (!body.providerConfig.baseUrl) {
+    return res.status(400).json({
+      error: 'providerConfig.baseUrl is required',
+    });
+  }
+
+  if (!body.question) {
+    return res.status(400).json({
+      error: 'question is required',
+    });
+  }
+
+  if (!Array.isArray(body.magiResponses) || body.magiResponses.length === 0) {
+    return res.status(400).json({
+      error: 'magiResponses must be a non-empty array',
+    });
+  }
+
+  // ── Build synthesis prompt ────────────────────────────────────────────
+  const { providerConfig, modelId, magiResponses, question } = body;
+  const temperature = body.temperature ?? 0.3;
+  const max_tokens = body.max_tokens ?? 512;
+
+  const consensus = calculateConsensus(magiResponses, magiResponses.length);
+  const synthesisPrompt = buildSynthesisPrompt(question, magiResponses, consensus);
+
+  // ── Call the LLM ──────────────────────────────────────────────────────
+  const baseUrl = providerConfig.baseUrl.replace(/\/+$/, '');
+  const url = `${baseUrl}/chat/completions`;
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (providerConfig.apiKey) {
+    headers['Authorization'] = `Bearer ${providerConfig.apiKey}`;
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  try {
+    const upstreamRes = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: modelId,
+        messages: [
+          {
+            role: 'user',
+            content: synthesisPrompt,
+          },
+        ],
+        temperature,
+        max_tokens,
+      }),
+      signal: controller.signal,
+    });
+
+    clearTimeout(timeoutId);
+
+    if (!upstreamRes.ok) {
+      let errorDetail = '';
+      try {
+        errorDetail = await upstreamRes.text();
+      } catch {
+        errorDetail = `Upstream provider returned status ${upstreamRes.status}`;
+      }
+      return res.status(upstreamRes.status).json({
+        error: 'Upstream provider returned an error during synthesis',
+        detail: errorDetail,
+      });
+    }
+
+    const data = await upstreamRes.json();
+    const finalAnswer: string =
+      data.choices?.[0]?.message?.content?.trim() ?? '';
+
+    if (!finalAnswer) {
+      return res.status(502).json({
+        error: 'Synthesis returned empty response',
+      });
+    }
+
+    return res.status(200).json({ finalAnswer });
+  } catch (err) {
+    clearTimeout(timeoutId);
+
+    if (err instanceof Error && err.name === 'AbortError') {
+      return res.status(504).json({
+        error: 'Synthesis request timed out',
+        detail: `Upstream provider did not respond within ${REQUEST_TIMEOUT_MS / 1000}s`,
+      });
+    }
+
+    const msg = err instanceof Error ? err.message : 'Unknown error';
+    return res.status(502).json({
+      error: 'Failed to reach upstream provider during synthesis',
+      detail: msg,
+    });
+  }
+}

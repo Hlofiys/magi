@@ -1,26 +1,86 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #000011;
+  --foreground: #00AAFF;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-navy-black: #000011;
+  --color-phosphor-blue: #00AAFF;
+  --color-phosphor-green: #00FF41;
+  --color-crt-red: #FF3030;
+  --color-amber: #FFDD00;
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: "Courier New", Courier, monospace;
+  overflow-x: hidden;
+}
+
+/* ─── Global CRT scanline overlay ──────────────────────────────────────────
+   Subtle full-screen scanlines applied via body::before so every page is
+   covered without relying on React component rendering.                   */
+body::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 9999;
+  background: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 2px,
+    rgba(0, 0, 0, 0.10) 2px,
+    rgba(0, 0, 0, 0.10) 4px
+  );
+}
+
+/* ─── Global keyframes – hard-cut (steps) timing ────────────────────────── */
+
+/* Hard binary blink */
+@keyframes blink {
+  0%   { opacity: 1; }
+  49%  { opacity: 1; }
+  50%  { opacity: 0; }
+  100% { opacity: 0; }
+}
+
+/* Snap-in: element appears with a single hard step */
+@keyframes snap-in {
+  0%   { opacity: 0; transform: scale(0.95); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+/* Snap-out: element vanishes with a single hard step */
+@keyframes snap-out {
+  0%   { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(0.95); }
+}
+
+/* Utility classes for hard-cut animations */
+.animate-blink {
+  animation: blink 1s steps(1, end) infinite;
+}
+
+.animate-snap-in {
+  animation: snap-in 0.15s steps(2, end) both;
+}
+
+.animate-snap-out {
+  animation: snap-out 0.1s steps(2, end) both;
+}
+
+::selection {
+  background: #00AAFF;
+  color: #000011;
 }

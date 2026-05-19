@@ -1,78 +1,299 @@
-import Image from "next/image";
-import { Geist, Geist_Mono } from "next/font/google";
+import { useState, useCallback } from 'react';
+import Head from 'next/head';
+import { useAppStore } from '@/stores/appStore';
+import { queryAllMagis, buildConsensusResult } from '@/lib/consensus';
+import type { MagiResponse, MagiState } from '@/types';
+import LayoutEngine, { type MagiData } from '@/components/layout/LayoutEngine';
+import ConsensusPanel from '@/components/consensus/ConsensusPanel';
+import QuestionInput from '@/components/question/QuestionInput';
+import StatusIndicator from '@/components/status/StatusIndicator';
+import SettingsPanel from '@/components/settings/SettingsPanel';
+import styles from '@/styles/crt.module.css';
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
+// ─── Types ──────────────────────────────────────────────────────────────────
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
+/** Per-MAGI runtime state tracked locally during a deliberation cycle. */
+type MagiRuntimeState = 'IDLE' | 'THINKING' | 'RESULT' | 'ERROR';
+
+// ─── Component ──────────────────────────────────────────────────────────────
 
 export default function Home() {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // ── Store bindings ──────────────────────────────────────────────────────
+  const magis = useAppStore((s) => s.magis);
+  const providers = useAppStore((s) => s.providers);
+  const synthesisConfig = useAppStore((s) => s.settings.synthesisConfig);
+  const consensusResult = useAppStore((s) => s.consensusResult);
+  const isLoading = useAppStore((s) => s.isLoading);
+  const error = useAppStore((s) => s.error);
+
+  const setIsLoading = useAppStore((s) => s.setIsLoading);
+  const setConsensusResult = useAppStore((s) => s.setConsensusResult);
+  const setAppState = useAppStore((s) => s.setAppState);
+  const setError = useAppStore((s) => s.setError);
+
+  // ── Per-MAGI runtime tracking ──────────────────────────────────────────
+  const [magiRuntimeStates, setMagiRuntimeStates] = useState<
+    Record<string, MagiRuntimeState>
+  >({});
+  const [magiResponses, setMagiResponses] = useState<
+    Record<string, MagiResponse>
+  >({});
+
+  // ── Derived data ────────────────────────────────────────────────────────
+
+  /** Map of providerId → Provider for quick lookup. */
+  const providerMap = providers.reduce<Record<string, (typeof providers)[0]>>(
+    (map, p) => {
+      map[p.id] = p;
+      return map;
+    },
+    {},
+  );
+
+  /** Build MagiData[] for LayoutEngine from store magis + runtime state. */
+  const magiData: MagiData[] = magis.map((magi) => {
+    const runtimeState = magiRuntimeStates[magi.id] || 'IDLE';
+    const response = magiResponses[magi.id];
+    let state: MagiState;
+    switch (runtimeState) {
+      case 'THINKING':
+        state = 'THINKING';
+        break;
+      case 'RESULT':
+        state = 'RESULT';
+        break;
+      case 'ERROR':
+        state = 'ERROR';
+        break;
+      default:
+        state = 'IDLE';
+    }
+    return { magi, response, state };
+  });
+
+  /** Flag: at least one MAGI is currently thinking. */
+  const isDeliberating = magis.some(
+    (m) => magiRuntimeStates[m.id] === 'THINKING',
+  );
+
+  /** Build status list for StatusIndicator. */
+  const statusList = magis.map((m) => {
+    const state = magiRuntimeStates[m.id];
+    let status: 'thinking' | 'done' | 'error';
+    if (state === 'RESULT') {
+      status = 'done';
+    } else if (state === 'ERROR') {
+      status = 'error';
+    } else {
+      // IDLE or THINKING (or undefined before first render) → thinking
+      status = 'thinking';
+    }
+    return { name: m.name, status };
+  });
+
+  // ── Question submission ─────────────────────────────────────────────────
+
+  const handleSubmit = useCallback(
+    async (question: string) => {
+      if (!question.trim() || isLoading) return;
+
+      // Validate setup
+      if (magis.length === 0) {
+        setError(
+          'No MAGI cores configured. Add MAGI cores in System Settings.',
+        );
+        return;
+      }
+      if (!synthesisConfig) {
+        setError(
+          'No synthesis model configured. Set one in System Settings.',
+        );
+        return;
+      }
+
+      setError(null);
+      setIsLoading(true);
+      setAppState('DELIBERATING');
+      setConsensusResult(null);
+
+      // Initialise all MAGI states to THINKING
+      const thinkingStates: Record<string, MagiRuntimeState> = {};
+      magis.forEach((m) => {
+        thinkingStates[m.id] = 'THINKING';
+      });
+      setMagiRuntimeStates(thinkingStates);
+      setMagiResponses({});
+
+      try {
+        // ── Step 1: Query all MAGIs in parallel ─────────────────────
+        const responses = await queryAllMagis(question, magis, providerMap);
+
+        // ── Step 2: Update per-MAGI states from responses ──────────
+        const newRuntimeStates: Record<string, MagiRuntimeState> = {};
+        const newResponses: Record<string, MagiResponse> = {};
+        for (const r of responses) {
+          newRuntimeStates[r.magiId] =
+            r.verdict === 'ERROR' ? 'ERROR' : 'RESULT';
+          newResponses[r.magiId] = r;
+        }
+        setMagiRuntimeStates(newRuntimeStates);
+        setMagiResponses(newResponses);
+
+        // ── Step 3: Call synthesis API ─────────────────────────────
+        setAppState('SYNTHESIS');
+        const synthesisProvider = providers.find(
+          (p) => p.id === synthesisConfig.providerId,
+        );
+        if (!synthesisProvider) {
+          throw new Error('Synthesis provider not found');
+        }
+
+        const synthRes = await fetch('/api/synthesis', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            providerConfig: {
+              baseUrl: synthesisProvider.baseUrl,
+              apiKey: synthesisProvider.apiKey,
+            },
+            modelId: synthesisConfig.modelId,
+            magiResponses: responses,
+            question,
+          }),
+        });
+
+        if (!synthRes.ok) {
+          const errBody = await synthRes.json().catch(() => ({}));
+          throw new Error(
+            (errBody as { error?: string }).error || 'Synthesis failed',
+          );
+        }
+
+        const synthData = (await synthRes.json()) as { finalAnswer: string };
+
+        // ── Step 4: Build and store consensus result ───────────────
+        const result = buildConsensusResult(
+          question,
+          responses,
+          synthData.finalAnswer,
+        );
+        setConsensusResult(result);
+        setAppState('RESULT');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unknown error';
+        setError(msg);
+        setAppState('QUESTIONING');
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [
+      isLoading,
+      magis,
+      providerMap,
+      synthesisConfig,
+      providers,
+      setIsLoading,
+      setConsensusResult,
+      setAppState,
+      setError,
+    ],
+  );
+
+  // ── Render ──────────────────────────────────────────────────────────────
+
   return (
-    <div
-      className={`${geistSans.className} ${geistMono.className} flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black`}
-    >
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <>
+      <Head>
+        <title>MAGI System — Evangelion</title>
+        <meta
+          name="description"
+          content="MAGI Supercomputer — Three AI cores deliberate"
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the index.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=default-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+      </Head>
+
+      {/* CRT scanline and screen curve overlays */}
+      <div className={styles.scanlines} />
+      <div className={styles.screenCurve} />
+
+      <main className="flex min-h-screen flex-col bg-navy-black font-mono">
+        {/* ── Header ────────────────────────────────────────────── */}
+        <header className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-phosphor-blue/10 shrink-0">
+          <div>
+            <h1
+              className={`${styles.glowBlue} text-2xl font-bold tracking-[0.2em] uppercase`}
             >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=default-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+              MAGI System
+            </h1>
+            <p className="text-[10px] text-phosphor-blue/40 tracking-[0.15em] uppercase mt-0.5">
+              NERV Supercomputer — Three Core Deliberation
+            </p>
+          </div>
+          <button
+            onClick={() => setSettingsOpen(true)}
+            className="px-3 py-1.5 text-xs font-mono border border-phosphor-blue/40
+                       text-phosphor-blue hover:bg-phosphor-blue/10 transition-colors rounded"
+          >
+            [ System Settings ]
+          </button>
+        </header>
+
+        {/* ── Main content area ─────────────────────────────────── */}
+        <div className="flex-1 flex flex-col items-center justify-center px-4 py-8 gap-8 overflow-auto">
+          {/* LayoutEngine with MagiBlocks */}
+          <div className="w-full max-w-4xl">
+            {magis.length === 0 ? (
+              <div className="flex flex-col items-center justify-center min-h-[300px] gap-4">
+                <p className="text-phosphor-blue/30 text-sm italic">
+                  No MAGI cores configured
+                </p>
+                <p className="text-phosphor-blue/20 text-[10px] uppercase tracking-wider">
+                  Open System Settings to configure providers and MAGI cores
+                </p>
+              </div>
+            ) : (
+              <LayoutEngine magis={magiData} />
+            )}
+          </div>
+
+          {/* Consensus result */}
+          {consensusResult && (
+            <div className="w-full max-w-2xl">
+              <ConsensusPanel consensusResult={consensusResult} />
+            </div>
+          )}
+
+          {/* Error message */}
+          {error && (
+            <div className="w-full max-w-2xl border border-crt-red/50 bg-crt-red/5 rounded p-3">
+              <p className={`${styles.glowRed} text-crt-red text-xs font-mono`}>
+                {error}
+              </p>
+            </div>
+          )}
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=default-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs/pages/getting-started?utm_source=create-next-app&utm_medium=default-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+
+        {/* ── Bottom: question input + status ───────────────────── */}
+        <div className="shrink-0 border-t border-phosphor-blue/10 px-4 sm:px-6 py-3 sm:py-4">
+          <div className="flex flex-col items-center gap-3 max-w-2xl mx-auto">
+            {/* Status indicator shown during deliberation */}
+            {isDeliberating && statusList.length > 0 && (
+              <StatusIndicator magiStatuses={statusList} />
+            )}
+
+            {/* Question input */}
+            <QuestionInput onSubmit={handleSubmit} disabled={isLoading} />
+          </div>
         </div>
       </main>
-    </div>
+
+      {/* Settings Panel (slide-out) */}
+      <SettingsPanel
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+      />
+    </>
   );
 }

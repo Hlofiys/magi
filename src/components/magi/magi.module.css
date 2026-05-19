@@ -1,0 +1,33 @@
+/* ─── MAGI-specific animations ──────────────────────────────────────────── */
+
+/* Hard-cut blink for thinking sub-blocks */
+@keyframes subBlockBlink {
+  0%   { opacity: 1; background-color: #00AAFF; }
+  49%  { opacity: 1; background-color: #00AAFF; }
+  50%  { opacity: 0; background-color: transparent; }
+  100% { opacity: 0; background-color: transparent; }
+}
+
+.subBlockBlink {
+  animation: subBlockBlink 1.5s steps(2, end) infinite;
+}
+
+/* Scanning line vertical movement for ABSTAIN */
+@keyframes scanMove {
+  0%   { transform: translateY(-100%); }
+  100% { transform: translateY(100vh); }
+}
+
+.scanBar {
+  animation: scanMove 2.5s steps(12, end) infinite;
+}
+
+/* Animated dash offset for connection lines */
+@keyframes dashMove {
+  0%   { stroke-dashoffset: 24; }
+  100% { stroke-dashoffset: 0; }
+}
+
+.dashMove {
+  animation: dashMove 1s steps(10, end) infinite;
+}

@@ -1,0 +1,253 @@
+/* ============================================
+   CRT Effects Module — Evangelion MAGI System
+   Scanlines, phosphor glow, and hard-cut animations
+   ============================================ */
+
+/* Full-screen scanline overlay */
+.scanlines {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 9999;
+  background: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 2px,
+    rgba(0, 0, 0, 0.15) 2px,
+    rgba(0, 0, 0, 0.15) 4px
+  );
+}
+
+/* Phosphor glow text effect — blue */
+.glowBlue {
+  text-shadow:
+    0 0 4px #00AAFF,
+    0 0 8px #00AAFF,
+    0 0 12px #00AAFF,
+    0 0 20px #00AAFF;
+}
+
+/* Phosphor glow text effect — green */
+.glowGreen {
+  text-shadow:
+    0 0 4px #00FF41,
+    0 0 8px #00FF41,
+    0 0 12px #00FF41,
+    0 0 20px #00FF41;
+}
+
+/* Phosphor glow text effect — red */
+.glowRed {
+  text-shadow:
+    0 0 4px #FF3030,
+    0 0 8px #FF3030,
+    0 0 12px #FF3030,
+    0 0 20px #FF3030;
+}
+
+/* Phosphor glow text effect — amber */
+.glowAmber {
+  text-shadow:
+    0 0 4px #FFDD00,
+    0 0 8px #FFDD00,
+    0 0 12px #FFDD00,
+    0 0 20px #FFDD00;
+}
+
+/* CRT screen curvature effect (subtle) */
+.screenCurve {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 9998;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 60%,
+    rgba(0, 0, 0, 0.4) 100%
+  );
+}
+
+/* Flicker animation — hard-cut steps timing */
+@keyframes flicker {
+  0% {
+    opacity: 1;
+  }
+  41% {
+    opacity: 1;
+  }
+  42% {
+    opacity: 0.8;
+  }
+  43% {
+    opacity: 1;
+  }
+  45% {
+    opacity: 0.9;
+  }
+  46% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.flicker {
+  animation: flicker 0.15s steps(2, end) infinite;
+}
+
+/* Text blink animation — hard binary on/off */
+@keyframes blink {
+  0% {
+    opacity: 1;
+  }
+  49% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.blink {
+  animation: blink 1s steps(1, end) infinite;
+}
+
+/* Slow pulse for terminal cursor style */
+@keyframes pulse {
+  0% {
+    opacity: 1;
+  }
+  49% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.pulse {
+  animation: pulse 0.8s steps(1, end) infinite;
+}
+
+/* CRT text scan — subtle vertical movement */
+@keyframes textScan {
+  0% {
+    transform: translateY(0);
+  }
+  100% {
+    transform: translateY(-1px);
+  }
+}
+
+.textScan {
+  animation: textScan 4s steps(4, end) infinite;
+}
+
+/* Power-on boot animation */
+@keyframes bootFlash {
+  0% {
+    opacity: 1;
+    filter: brightness(2);
+  }
+  10% {
+    opacity: 1;
+    filter: brightness(4);
+  }
+  11% {
+    opacity: 1;
+    filter: brightness(1);
+  }
+  30% {
+    opacity: 1;
+    filter: brightness(2);
+  }
+  31% {
+    opacity: 1;
+    filter: brightness(1);
+  }
+  100% {
+    opacity: 1;
+    filter: brightness(1);
+  }
+}
+
+.bootFlash {
+  animation: bootFlash 0.6s steps(3, end) 1;
+}
+
+/* Screen dim effect for off state */
+.screenOff {
+  filter: brightness(0);
+  transition: filter 0.05s steps(2, end);
+}
+
+/* CRT monitor border effect */
+.crtBorder {
+  border: 3px solid #000011;
+  box-shadow:
+    inset 0 0 30px rgba(0, 170, 255, 0.1),
+    0 0 10px rgba(0, 170, 255, 0.3);
+  border-radius: 12px;
+}
+
+/* Static noise effect placeholder */
+@keyframes noise {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 100px 100px;
+  }
+}
+
+.noise {
+  animation: noise 0.1s steps(10, end) infinite;
+}
+
+/* ─── Hard-cut snap animations ──────────────────────────────────────────────
+   Used for panel open/close, reveal toggles, etc.                         */
+
+/* Snap-in: element appears with a single hard step */
+@keyframes snapIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.snapIn {
+  animation: snapIn 0.15s steps(2, end) both;
+}
+
+/* Snap-out: element vanishes with a single hard step */
+@keyframes snapOut {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
+.snapOut {
+  animation: snapOut 0.1s steps(2, end) both;
+}
