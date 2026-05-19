@@ -23,6 +23,7 @@ export default function Home() {
   // ── Store bindings ──────────────────────────────────────────────────────
   const magis = useAppStore((s) => s.magis);
   const providers = useAppStore((s) => s.providers);
+  const models = useAppStore((s) => s.models);
   const synthesisConfig = useAppStore((s) => s.settings.synthesisConfig);
   const consensusResult = useAppStore((s) => s.consensusResult);
   const isLoading = useAppStore((s) => s.isLoading);
@@ -47,6 +48,15 @@ export default function Home() {
   const providerMap = providers.reduce<Record<string, (typeof providers)[0]>>(
     (map, p) => {
       map[p.id] = p;
+      return map;
+    },
+    {},
+  );
+
+  /** Map of modelId → Model for quick lookup. */
+  const modelMap = models.reduce<Record<string, (typeof models)[0]>>(
+    (map, m) => {
+      map[m.id] = m;
       return map;
     },
     {},
@@ -128,7 +138,7 @@ export default function Home() {
 
       try {
         // ── Step 1: Query all MAGIs in parallel ─────────────────────
-        const responses = await queryAllMagis(question, magis, providerMap);
+        const responses = await queryAllMagis(question, magis, providerMap, modelMap);
 
         // ── Step 2: Update per-MAGI states from responses ──────────
         const newRuntimeStates: Record<string, MagiRuntimeState> = {};
@@ -146,8 +156,9 @@ export default function Home() {
         const synthesisProvider = providers.find(
           (p) => p.id === synthesisConfig.providerId,
         );
-        if (!synthesisProvider) {
-          throw new Error('Synthesis provider not found');
+        const synthesisModel = modelMap[synthesisConfig.modelId];
+        if (!synthesisProvider || !synthesisModel) {
+          throw new Error('Synthesis provider or model not found');
         }
 
         const synthRes = await fetch('/api/synthesis', {
@@ -158,9 +169,10 @@ export default function Home() {
               baseUrl: synthesisProvider.baseUrl,
               apiKey: synthesisProvider.apiKey,
             },
-            modelId: synthesisConfig.modelId,
+            modelId: synthesisModel.modelId,
             magiResponses: responses,
             question,
+            ...(synthesisModel.thinkingLevel && { thinkingLevel: synthesisModel.thinkingLevel }),
           }),
         });
 
@@ -193,6 +205,8 @@ export default function Home() {
       isLoading,
       magis,
       providerMap,
+      modelMap,
+      models,
       synthesisConfig,
       providers,
       setIsLoading,

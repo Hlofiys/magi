@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import ProviderSettings from '@/components/providers/ProviderSettings';
 import MagiSettings from '@/components/magi/MagiSettings';
+import SynthesisSettings from '@/components/settings/SynthesisSettings';
 import styles from '@/styles/crt.module.css';
 
-type SettingsTab = 'providers' | 'magis';
+type SettingsTab = 'providers' | 'magis' | 'synthesis';
 
 interface SettingsPanelProps {
   open: boolean;
@@ -72,11 +73,24 @@ export default function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           >
             MAGI
           </button>
+          <button
+            onClick={() => setActiveTab('synthesis')}
+            className={`flex-1 py-2 text-xs font-mono uppercase tracking-wider transition-colors
+              ${
+                activeTab === 'synthesis'
+                  ? 'text-phosphor-blue border-b-2 border-phosphor-blue bg-phosphor-blue/5'
+                  : 'text-phosphor-blue/40 hover:text-phosphor-blue/70 hover:bg-phosphor-blue/5'
+              }`}
+          >
+            Synthesis
+          </button>
         </div>
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-4">
-          {activeTab === 'providers' ? <ProviderSettings /> : <MagiSettings />}
+          {activeTab === 'providers' && <ProviderSettings />}
+          {activeTab === 'magis' && <MagiSettings />}
+          {activeTab === 'synthesis' && <SynthesisSettings />}
         </div>
 
         {/* Footer */}

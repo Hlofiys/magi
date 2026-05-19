@@ -30,6 +30,8 @@ interface MagiRequestBody {
   temperature?: number;
   /** Maximum number of tokens to generate. Optional, defaults to 1024. */
   max_tokens?: number;
+  /** Thinking/reasoning effort level for supported providers (OpenAI, Anthropic). Optional, omitted if not provided or unsupported. */
+  thinkingLevel?: 'low' | 'medium' | 'high';
 }
 
 interface MagiSuccessResponse {
@@ -58,6 +60,39 @@ interface MagiErrorResponse {
 
 /** Maximum time (ms) to wait for the upstream LLM provider to respond. */
 const REQUEST_TIMEOUT_MS = 30_000;
+
+// ─── Thinking Parameter Helpers ─────────────────────────────────────────────
+
+/**
+ * Map a thinkingLevel to provider-specific request parameters.
+ * Only OpenAI and Anthropic are known to support this feature.
+ * Returns `null` for unknown/unsupported providers so the caller can skip it.
+ */
+function mapThinkingParameter(
+  thinkingLevel: 'low' | 'medium' | 'high' | undefined,
+  baseUrl: string,
+): Record<string, unknown> | null {
+  if (!thinkingLevel) return null;
+
+  const url = baseUrl.toLowerCase();
+
+  if (url.includes('openai.com') || url.includes('api.openai')) {
+    return { reasoning_effort: thinkingLevel };
+  }
+
+  if (url.includes('anthropic') || url.includes('claude')) {
+    const budgetMap = { low: 1024, medium: 4096, high: 16384 };
+    return {
+      thinking: {
+        type: 'enabled',
+        budget_tokens: budgetMap[thinkingLevel],
+      },
+    };
+  }
+
+  // Unknown provider — return null so the param is omitted with no error
+  return null;
+}
 
 // ─── Handler ───────────────────────────────────────────────────────────────
 
@@ -115,15 +150,21 @@ export default async function handler(
   const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
+    const thinkingParams = mapThinkingParameter(body.thinkingLevel, baseUrl);
+    const requestBody: Record<string, unknown> = {
+      model: modelId,
+      messages,
+      temperature,
+      max_tokens,
+    };
+    if (thinkingParams) {
+      Object.assign(requestBody, thinkingParams);
+    }
+
     const upstreamRes = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        model: modelId,
-        messages,
-        temperature,
-        max_tokens,
-      }),
+      body: JSON.stringify(requestBody),
       signal: controller.signal,
     });
 

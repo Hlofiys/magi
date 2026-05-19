@@ -10,12 +10,14 @@ interface ModelFormState {
   providerId: string;
   name: string;
   modelId: string;
+  thinkingLevel?: 'low' | 'medium' | 'high';
 }
 
 const emptyModelForm = (providerId: string): ModelFormState => ({
   providerId,
   name: '',
   modelId: '',
+  thinkingLevel: 'medium',
 });
 
 export default function ProviderSettings() {
@@ -30,6 +32,9 @@ export default function ProviderSettings() {
   const [addingModelFor, setAddingModelFor] = useState<string | null>(null);
   const [modelForm, setModelForm] = useState<ModelFormState>(emptyModelForm(''));
   const [modelError, setModelError] = useState('');
+  const [fetchError, setFetchError] = useState('');
+  const [fetchWarning, setFetchWarning] = useState('');
+  const [isFetching, setIsFetching] = useState(false);
 
   // ── Provider handlers ──────────────────────────────────────────────────
 
@@ -89,7 +94,9 @@ export default function ProviderSettings() {
     addModel({
       id: generateId(),
       name: modelForm.name.trim() || modelForm.modelId.trim(),
+      modelId: modelForm.modelId.trim(),
       providerId: modelForm.providerId,
+      thinkingLevel: modelForm.thinkingLevel,
     });
 
     closeModelForm();
@@ -101,26 +108,52 @@ export default function ProviderSettings() {
     }
   }
 
-  // ── Mock fetch models ──────────────────────────────────────────────────
+  // ── Fetch models from provider API ─────────────────────────────────────
 
   async function handleFetchModels(providerId: string) {
     const provider = providers.find((p) => p.id === providerId);
     if (!provider) return;
 
-    // Mock response — in production this would call the provider's /models endpoint
-    const mockModels = [
-      { id: generateId(), name: 'gpt-4', providerId },
-      { id: generateId(), name: 'gpt-3.5-turbo', providerId },
-      { id: generateId(), name: 'gpt-4-turbo', providerId },
-    ];
+    setFetchError('');
+    setFetchWarning('');
+    setIsFetching(true);
 
-    // Simulate network delay
-    // In a real implementation, you'd use fetch() with the provider's baseUrl + /models
-    // and pass the API key in the Authorization header.
+    try {
+      const baseUrl = provider.baseUrl.replace(/\/+$/, '');
+      const url = `${baseUrl}/models`;
 
-    // Add mock models (in production, replace with fetched data)
-    for (const model of mockModels) {
-      addModel(model);
+      const response = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${provider.apiKey ?? ''}`,
+        },
+      });
+
+      if (!response.ok) {
+        setFetchError(`Failed to fetch models: ${response.status} ${response.statusText}`);
+        return;
+      }
+
+      const body = await response.json();
+
+      if (!body.data || !Array.isArray(body.data) || body.data.length === 0) {
+        setFetchWarning('No models found or invalid response from provider.');
+        return;
+      }
+
+      for (const entry of body.data) {
+        const modelId = String(entry.id ?? '');
+        if (!modelId) continue;
+        addModel({
+          id: generateId(),
+          name: entry.title ?? modelId,
+          modelId,
+          providerId,
+        });
+      }
+    } catch (err) {
+      setFetchError(`Failed to fetch models: ${err instanceof Error ? err.message : 'Unknown error'}`);
+    } finally {
+      setIsFetching(false);
     }
   }
 
@@ -183,11 +216,14 @@ export default function ProviderSettings() {
               </button>
               <button
                 onClick={() => handleFetchModels(provider.id)}
-                className="px-2 py-0.5 text-[10px] font-mono border border-phosphor-green/20
-                           text-phosphor-green/70 hover:text-phosphor-green hover:border-phosphor-green/50
-                           transition-colors rounded"
+                disabled={isFetching}
+                className={`px-2 py-0.5 text-[10px] font-mono border rounded transition-colors ${
+                  isFetching
+                    ? 'border-phosphor-green/10 text-phosphor-green/30 cursor-not-allowed'
+                    : 'border-phosphor-green/20 text-phosphor-green/70 hover:text-phosphor-green hover:border-phosphor-green/50'
+                }`}
               >
-                Fetch Models
+                {isFetching ? 'Fetching…' : 'Fetch Models'}
               </button>
             </div>
 
@@ -229,6 +265,26 @@ export default function ProviderSettings() {
                                placeholder-phosphor-blue/20"
                   />
                 </div>
+                <div className="flex-1 min-w-[100px]">
+                  <label className="block text-[10px] font-mono text-phosphor-blue/50 mb-0.5">
+                    Thinking Level
+                  </label>
+                  <select
+                    value={modelForm.thinkingLevel ?? 'medium'}
+                    onChange={(e) =>
+                      setModelForm((f) => ({
+                        ...f,
+                        thinkingLevel: e.target.value as 'low' | 'medium' | 'high',
+                      }))
+                    }
+                    className="w-full bg-navy-black border border-phosphor-blue/20 rounded px-2 py-1
+                               text-phosphor-green font-mono text-xs focus:outline-none focus:border-phosphor-blue"
+                  >
+                    <option value="low">low</option>
+                    <option value="medium">medium</option>
+                    <option value="high">high</option>
+                  </select>
+                </div>
                 <div className="flex gap-1">
                   <button
                     type="button"
@@ -263,7 +319,12 @@ export default function ProviderSettings() {
                 key={model.id}
                 className="flex items-center justify-between py-1 border-b border-phosphor-blue/10 last:border-0"
               >
-                <span className="text-phosphor-green font-mono text-xs">{model.name}</span>
+                <span className="text-phosphor-green font-mono text-xs">
+                  {model.name}
+                  {model.thinkingLevel && (
+                    <span className="text-phosphor-blue/50 ml-1">({model.thinkingLevel})</span>
+                  )}
+                </span>
                 <button
                   onClick={() => handleDeleteModel(model.id)}
                   className="px-2 py-0.5 text-[10px] font-mono text-crt-red/60
@@ -273,6 +334,14 @@ export default function ProviderSettings() {
                 </button>
               </div>
             ))}
+
+            {/* Fetch error / warning */}
+            {fetchError && (
+              <p className="text-crt-red text-[10px] font-mono">{fetchError}</p>
+            )}
+            {fetchWarning && (
+              <p className="text-yellow-400/80 text-[10px] font-mono">{fetchWarning}</p>
+            )}
           </div>
         );
       })}

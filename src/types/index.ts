@@ -18,8 +18,10 @@ export type AppState =
 
 export interface Model {
   id: string;
-  name: string;
+  name: string;     // User-friendly label (display name)
+  modelId: string;  // Actual API model identifier (e.g. "gpt-4", "claude-3-opus-20240229")
   providerId: string;
+  thinkingLevel?: 'low' | 'medium' | 'high';
 }
 
 export interface Provider {

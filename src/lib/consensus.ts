@@ -13,7 +13,7 @@
  *   the ERROR verdict is preserved in the individual MagiResponse
  */
 
-import type { Magi, MagiResponse, Provider, ConsensusResult, Verdict } from '@/types';
+import type { Magi, MagiResponse, Provider, Model, ConsensusResult, Verdict } from '@/types';
 import { parseMagiResponse } from '@/lib/responseParser';
 
 // ─── Task 6.1: Consensus counting ──────────────────────────────────────────
@@ -151,6 +151,7 @@ export async function queryAllMagis(
   question: string,
   magis: Magi[],
   providerMap: Record<string, Provider>,
+  modelMap: Record<string, Model>,
 ): Promise<MagiResponse[]> {
   const baseUrl = typeof window !== 'undefined'
     ? window.location.origin
@@ -159,7 +160,8 @@ export async function queryAllMagis(
   const results = await Promise.all(
     magis.map(async (magi) => {
       const provider = providerMap[magi.providerId];
-      if (!provider || !magi.modelId) {
+      const model = modelMap[magi.modelId];
+      if (!provider || !model) {
         return {
           magiId: magi.id,
           verdict: 'ERROR' as Verdict,
@@ -170,48 +172,84 @@ export async function queryAllMagis(
       try {
         const messages = buildMagiPrompt(question, magi);
 
-        const response = await fetch(`${baseUrl}/api/magi`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            providerConfig: {
-              baseUrl: provider.baseUrl,
-              apiKey: provider.apiKey,
-            },
-            modelId: magi.modelId,
-            messages,
-            temperature: 0.3,
-            max_tokens: 512,
-          }),
-        });
+        const MAX_ATTEMPTS = 3;
+        const RETRY_DELAYS = [1000, 2000, 4000];
 
-        if (!response.ok) {
-          const errorBody = await response.text().catch(() => 'Unknown error');
-          return {
-            magiId: magi.id,
-            verdict: 'ERROR' as Verdict,
-            explanation: `API error ${response.status}: ${errorBody}`,
-          };
+        for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+          try {
+            const response = await fetch(`${baseUrl}/api/magi`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                providerConfig: {
+                  baseUrl: provider.baseUrl,
+                  apiKey: provider.apiKey,
+                },
+                modelId: model.modelId,
+                messages,
+                temperature: 0.3,
+                max_tokens: 512,
+                ...(model.thinkingLevel && { thinkingLevel: model.thinkingLevel }),
+              }),
+            });
+
+            if (!response.ok) {
+              const errorBody = await response.text().catch(() => 'Unknown error');
+              return {
+                magiId: magi.id,
+                verdict: 'ERROR' as Verdict,
+                explanation: `API error ${response.status}: ${errorBody}`,
+              };
+            }
+
+            let data: any;
+            try {
+              data = await response.json();
+            } catch {
+              if (attempt < MAX_ATTEMPTS - 1) {
+                await new Promise(r => setTimeout(r, RETRY_DELAYS[attempt]));
+                continue;
+              }
+              return {
+                magiId: magi.id,
+                verdict: 'ERROR' as Verdict,
+                explanation: 'Invalid JSON response',
+              };
+            }
+
+            const llmContent: string =
+              data.choices?.[0]?.message?.content ?? '';
+
+            if (!llmContent) {
+              if (attempt < MAX_ATTEMPTS - 1) {
+                await new Promise(r => setTimeout(r, RETRY_DELAYS[attempt]));
+                continue;
+              }
+              return {
+                magiId: magi.id,
+                verdict: 'ERROR' as Verdict,
+                explanation: 'Empty response after retries',
+              };
+            }
+
+            const parsed = parseMagiResponse(llmContent);
+            return {
+              magiId: magi.id,
+              verdict: parsed.verdict,
+              explanation: parsed.explanation,
+              rawResponse: parsed.rawResponse,
+            };
+          } catch (err) {
+            // Network/fetch errors — do NOT retry, propagate to outer catch
+            throw err;
+          }
         }
 
-        const data = await response.json();
-        const llmContent: string =
-          data.choices?.[0]?.message?.content ?? '';
-
-        if (!llmContent) {
-          return {
-            magiId: magi.id,
-            verdict: 'ERROR' as Verdict,
-            explanation: 'Empty response from LLM.',
-          };
-        }
-
-        const parsed = parseMagiResponse(llmContent);
+        // Fallback (should not be reached)
         return {
           magiId: magi.id,
-          verdict: parsed.verdict,
-          explanation: parsed.explanation,
-          rawResponse: parsed.rawResponse,
+          verdict: 'ERROR' as Verdict,
+          explanation: 'Failed to query MAGI after retries',
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unknown error';
